@@ -1,6 +1,6 @@
 {
   "name": "dsh-bundle-docker-upgrade",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Check upstream DSH source and deploy an update through the local Docker host.",
   "displayName": "DSH Docker 升级",

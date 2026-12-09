@@ -97,13 +97,15 @@ function snapshot(ctx, dir, boot) {
   const storage = worker?.storage
   const mounts = ['data', 'workspace'].every(k => ['bind', 'volume'].includes(storage?.[k]))
     ? { data: storage.data, workspace: storage.workspace } : null
+  const hostVersion = mounts && typeof worker.hostVersion === 'string' && /^\d{1,6}(\.\d{1,6}){2}$/.test(worker.hostVersion)
+    ? worker.hostVersion : null
   const busy = !!request || active.has(status?.phase)
   const pending = request && status?.requestId !== request.id ? request.action : null
   let blocker = null
   if (!busy && workerOnline) {
     try { blocker = idleBlocker(ctx) } catch { blocker = '暂时无法核实 DSH 是否空闲' }
   }
-  return { revision: boot + '/' + (status?.requestId ?? 'initial'), workerState, workerOnline, busy, pending, blocker, status, scheduleTime, nextCheckAt, mounts }
+  return { revision: boot + '/' + (status?.requestId ?? 'initial'), workerState, workerOnline, busy, pending, blocker, status, scheduleTime, nextCheckAt, mounts, hostVersion }
 }
 
 // Publish complete JSON with no overwrite, even when multiple processes share the queue.

@@ -25,7 +25,7 @@ test('published web module registers its panel under the same id as the server b
   assert.ok(patch.includes('name: ' + manifest.name))
 })
 
-test('offers the pinned Mac installer only after first-time status and updates the panel as the host connects', async t => {
+test('offers the pinned Mac installer for first installation and for older portable workers', async t => {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   const states = []
   const refs = []
@@ -68,7 +68,8 @@ test('offers the pinned Mac installer only after first-time status and updates t
   t.after(effect())
   await new Promise(setImmediate)
   const missing = render()
-  assert.deepEqual(missing.links, ['https://github.com/compilink/dsh-docker-upgrade-plugin/releases/download/v0.2.0/DSH-Docker-Updater-macOS.zip'])
+  const installer = 'https://github.com/compilink/dsh-docker-upgrade-plugin/releases/download/v0.2.1/DSH-Docker-Updater-macOS.zip'
+  assert.deepEqual(missing.links, [installer])
   assert.match(missing.text, /运行 Docker Desktop 的 Mac/)
   for (const [workerState, message] of [['stale', /新的心跳/], ['blocked', /暂停处理/], ['online', /已连接/]]) {
     reply.data = { workerState, workerOnline: workerState === 'online', busy: false }
@@ -77,6 +78,11 @@ test('offers the pinned Mac installer only after first-time status and updates t
     assert.equal(current.links.length, 0)
     assert.deepEqual(current.disabled, [workerState !== 'online', workerState !== 'online'])
     assert.match(current.text, message)
+  }
+  for (const [hostVersion, offered] of [[undefined, true], ['0.2.0', true], ['0.2.1', false], ['0.10.0', false]]) {
+    reply.data = { workerState: 'online', workerOnline: true, busy: false, mounts: { data: 'bind', workspace: 'volume' }, hostVersion }
+    await nextPoll()
+    assert.deepEqual(render().links, offered ? [installer] : [])
   }
   reply = { code: 403, data: { error: '请用本机所有者账号登录' } }
   await nextPoll()

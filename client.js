@@ -3,7 +3,8 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const installer = 'https://github.com/compilink/dsh-docker-upgrade-plugin/releases/download/v0.2.0/DSH-Docker-Updater-macOS.zip'
+    const hostVersion = '0.2.1'
+    const installer = 'https://github.com/compilink/dsh-docker-upgrade-plugin/releases/download/v' + hostVersion + '/DSH-Docker-Updater-macOS.zip'
     const labels = {
       idle: '尚未执行', checking: '正在检查远程源码', building: '正在构建 Docker 镜像',
       validating: '正在验证候选版本', 'backing-up': '正在备份数据', deploying: '正在部署容器',
@@ -91,6 +92,7 @@ window.__ModuleLoader__.load({
       const status = state?.status
       const mountNames = { bind: 'Mac 上的目录', volume: 'Docker 命名卷' }
       const unavailable = !connected || !state?.workerOnline || state.busy || posting
+      const hostUpdate = state?.mounts && (!state.hostVersion || state.hostVersion.localeCompare(hostVersion, 'en', { numeric: true }) < 0)
       return h('section', { style: { maxWidth: '42rem', padding: '1rem', display: 'grid', gap: '0.75rem' } },
         h('h2', null, 'DSH Docker 升级'),
         state?.mounts && h('p', null, '跟踪 DeepSeek Harness 官方 GitHub 默认分支。DSH 数据使用' +
@@ -99,6 +101,11 @@ window.__ModuleLoader__.load({
           h('p', null, '尚未检测到宿主升级服务。在运行 Docker Desktop 的 Mac 上下载安装包，解压后双击安装器，确认它识别出的 DSH 部署。'),
           h('a', { href: installer, download: '', target: '_blank', rel: 'noopener noreferrer' }, '安装 Mac 宿主升级服务'),
           h('p', null, '安装完成后，本页会自动显示服务状态。')),
+        connected && state?.mounts && state.hostVersion && h('p', null, 'Mac 宿主程序 v' + state.hostVersion),
+        connected && hostUpdate && h('div', null,
+          h('a', { href: installer, download: '', target: '_blank', rel: 'noopener noreferrer' }, '更新 Mac 宿主程序至 v' + hostVersion),
+          h('p', null, '在运行 Docker Desktop 的 Mac 上解压并打开安装器。更新会保留部署绑定、任务记录和每日计划。')),
+        connected && state?.workerState === 'online' && !state.mounts && h('p', null, '当前由原部署的专用宿主服务管理。'),
         state?.scheduleTime && h('p', null, '宿主机每天 ' + state.scheduleTime + ' 检查并自动部署更新' +
           (state.nextCheckAt ? '。下次检查 ' + new Date(state.nextCheckAt).toLocaleString() : '')),
         h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '0.5rem' } },

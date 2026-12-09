@@ -8,14 +8,16 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple, Optional
 
-from worker import private_dir, schedule_time, trusted_paths
+from worker import PORTABLE_HOST_VERSION, private_dir, schedule_time, trusted_paths
 
 LABEL = "io.github.compilink.dsh-source-updater"
 LAUNCHCTL = "/bin/launchctl"
@@ -148,6 +150,25 @@ def data_identity(binding):
     return "bind", str(Path(binding["dataDirectory"]).resolve())
 
 
+class ExistingTarget(NamedTuple):
+    path: Path
+    host: Path
+    state: Path
+    plan: str
+    version: Optional[str]
+    loaded: bool
+
+    def needs_update(self):
+        if self.version is None:
+            return False
+        installed, offered = (tuple(map(int, v.split("."))) for v in (self.version, PORTABLE_HOST_VERSION))
+        return installed < offered or (installed == offered and not self.loaded)
+
+
+class RefreshError(ValueError):
+    """An installer diagnostic suitable for showing in the native dialog."""
+
+
 def existing_target(binding):
     """Find this user's existing updater for precisely this data directory."""
     directory = agents_directory()
@@ -178,6 +199,14 @@ def existing_target(binding):
         old = None
         identity = ("bind", str(old_data.resolve()))
         if path.stem != LABEL:
+            key = path.stem[len(LABEL) + 1:]
+            instance = APP / "instances" / key
+            if (not re.fullmatch(r"[0-9a-f]{24}", key) or old_state != instance / "state"
+                    or old_state.resolve() != old_state or old_driver.name != "portable_deploy.py"
+                    or old_driver.parent.name != "host" or old_driver.parents[2] != instance
+                    or not old_driver.parents[1].name.startswith("release-")
+                    or Path(args[1]) != old_driver.with_name("worker.py")):
+                raise ValueError("已有宿主升级服务的程序或状态目录与安装记录不一致。")
             old = json.loads((old_state / "binding.json").read_bytes())
             identity = data_identity(old)
         if identity != data:
@@ -189,10 +218,17 @@ def existing_target(binding):
                                        ("project", "service", "composeFile", "storage", "dataDirectory"))):
                 raise ValueError("此数据目录已绑定另一个 Compose 服务，已保留原绑定。")
         service = "gui/" + str(os.getuid()) + "/" + path.stem
-        if subprocess.run([LAUNCHCTL, "print", service], stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL).returncode:
+        loaded = subprocess.run([LAUNCHCTL, "print", service], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL).returncode == 0
+        version = None
+        if path.stem != LABEL:
+            marker = old_driver.parents[1] / "host-version"
+            version = marker.read_text().strip() if marker.exists() else "0.2.0"
+            if not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){2}", version):
+                raise ValueError("无法识别已安装的宿主程序版本。")
+        elif not loaded:
             raise ValueError("此部署已有宿主服务，其 LaunchAgent 当前未加载。已保留原配置和每日计划 " + plan + "。")
-        return plan
+        return ExistingTarget(path, old_driver.parent, old_state, plan, version, loaded)
     return None
 
 
@@ -200,7 +236,7 @@ PORTABLE_FILES = (
     "onboard.py", "install.py", "worker.py", "portable_deploy.py", "portable_transaction.py",
     "portable_control.py", "portable_inventory.py", "control-client.cjs", "volume_mailbox.py", "mailbox-client.cjs", "ssh-idle.js",
     "source_build.py", "source-build/Dockerfile", "source-build/apply-layer.mjs", "source-build/pack.sh",
-    "source-build/product.mjs",
+    "source-build/product.mjs", "source-build/office-engine.mjs", "source-build/office-smoke.mjs",
 )
 
 
@@ -226,6 +262,79 @@ def copy_portable(source, destination):
         target.chmod(0o700 if relative.endswith(".sh") else 0o600)
 
 
+def stage_portable(instance):
+    release = Path(tempfile.mkdtemp(prefix="release-", dir=instance))
+    try:
+        copy_portable(Path(__file__).resolve().parent, release / "host")
+        atomic_file(release / "host-version", (PORTABLE_HOST_VERSION + "\n").encode())
+        return release
+    except BaseException:
+        shutil.rmtree(release)
+        raise
+
+
+def wait_for_worker(release):
+    deadline = time.monotonic() + 40
+    while not (release / "worker-ready").is_file():
+        if time.monotonic() >= deadline:
+            raise RefreshError("新版宿主进程未能打开原有任务数据库。")
+        time.sleep(0.15)
+
+
+def update_portable(binding, expected):
+    """Replace the admitted portable worker; keep its binding, schedule and database in place."""
+    from portable_deploy import inspect_binding, read_binding
+    with open(private_dir(APP) / "install.lock", "a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        old = existing_target(binding)
+        if not old or old != expected or old.version is None:
+            raise RefreshError("确认期间宿主服务已变化，请重新打开安装器。")
+        if not old.needs_update():
+            return old.plan
+        domain = "gui/" + str(os.getuid())
+        service = domain + "/" + old.path.stem
+        with open(private_dir(old.state) / "operation.lock", "a") as operation:
+            try:
+                fcntl.flock(operation, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RefreshError("宿主正在检查或升级 DSH，请在当前任务结束后再更新宿主程序。") from None
+            if (old.state / "portable-transaction.json").exists():
+                raise RefreshError("DSH 有尚未恢复的升级事务，请先完成容器恢复。")
+            recorded = read_binding(old.state)
+            # Discovery can find a previously hand-selected Compose file at its advertised location.
+            if dict(recorded, composeSelected=None) != dict(binding, composeSelected=None):
+                raise RefreshError("当前 DSH 与宿主的原绑定不一致，请核对 Compose 服务。")
+            inspect_binding(recorded)
+            previous = old.path.read_bytes()
+            definition = plistlib.loads(previous)
+            args = definition["ProgramArguments"]
+            release = stage_portable(old.state.parent)
+            keep_release = False
+            try:
+                args[1] = str(release / "host" / "worker.py")
+                args[args.index("--driver") + 1] = str(release / "host" / "portable_deploy.py")
+                payload = plistlib.dumps(definition)
+                if old.loaded:
+                    subprocess.run([LAUNCHCTL, "bootout", service], capture_output=True, check=True)
+                try:
+                    atomic_file(old.path, payload)
+                    keep_release = True
+                    bootstrap(domain, old.path)
+                    wait_for_worker(release)
+                except BaseException as error:
+                    atomic_file(old.path, previous)
+                    if subprocess.run([LAUNCHCTL, "print", service], capture_output=True).returncode == 0:
+                        subprocess.run([LAUNCHCTL, "bootout", service], capture_output=True, check=True)
+                    keep_release = False
+                    if old.loaded:
+                        bootstrap(domain, old.path)
+                    raise RefreshError("更新未完成，已恢复原宿主配置和每日计划。") from error
+            finally:
+                if not keep_release:
+                    shutil.rmtree(release)
+        return old.plan
+
+
 def register_portable(binding, at):
     """Register one fixed Compose service; a repeat preserves the installed plan."""
     at = schedule_time(at)
@@ -242,9 +351,9 @@ def register_portable(binding, at):
     home = private_dir(APP)
     with open(home / "install.lock", "a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
-        old_plan = existing_target(binding)
-        if old_plan:
-            return old_plan
+        existing = existing_target(binding)
+        if existing:
+            return existing.plan
         key = binding_id(binding)
         label = LABEL + "." + key
         instances = private_dir(home / "instances")
@@ -258,15 +367,12 @@ def register_portable(binding, at):
                 [LAUNCHCTL, "print", domain + "/" + label], stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL).returncode == 0:
             raise ValueError("服务名称已被占用，保留了已有服务。")
-        source = Path(__file__).resolve().parent
-        release = Path(tempfile.mkdtemp(prefix="release-", dir=instance))
-        host = release / "host"
         record = state / "binding.json"
         if record.exists() or record.is_symlink():
             raise ValueError("已有安装记录与系统服务不一致，已保留现有数据。")
+        release = stage_portable(instance)
         try:
-            copy_portable(source, host)
-            payload = plist(host, binding["projectDirectory"], state, at, label=label,
+            payload = plist(release / "host", binding["projectDirectory"], state, at, label=label,
                             driver="portable_deploy.py", data=data, volume=bool(binding.get("storage")))
             atomic_file(record, json.dumps(binding, ensure_ascii=False).encode())
             atomic_file(destination, payload)

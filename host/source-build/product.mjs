@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync
 import { basename, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { acceptsNpmPlatform } from '/src/scripts/npm-platform.ts'
+import { engineFor } from './office-engine.mjs'
 
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
 const root = '/product'
@@ -49,6 +50,11 @@ for (const name of [...required].sort()) {
   section[name] = 'file:' + stash + '/' + filename
   integrity.set(name, 'sha512-' + createHash('sha512').update(readFileSync(path)).digest('base64'))
 }
+const office = ['office-kit', 'office-to-pdf'].map(name => '/src/packages/document/' + name + '/package.json').find(existsSync)
+if (!office) throw Error('Cannot find the upstream Office consumer manifest')
+const engine = await engineFor('/src', office)
+// npm must fail the build if the required engine cannot be installed, even when Kit calls it optional.
+dependencies[engine.name] = engine.version
 writeFileSync(join(root, 'package.json'), JSON.stringify({private:true, dependencies, optionalDependencies}, null, 2) + '\n')
 execFileSync('npm', ['install', '--omit=dev', '--no-fund', '--no-audit', '--registry=https://registry.npmjs.org/'],
              {cwd:root, stdio:'inherit'})
@@ -66,7 +72,10 @@ for (const [directory, record] of Object.entries(lock)) {
   }
   installed.add(name)
 }
-for (const name of Object.keys(dependencies)) if (!installed.has(name)) throw Error('Missing installed source package: ' + name)
+for (const name of Object.keys(dependencies)) if (name !== engine.name && !installed.has(name)) throw Error('Missing installed source package: ' + name)
+const engineRecord = lock['node_modules/' + engine.name]
+if (engineRecord?.version !== engine.version || engineRecord.integrity !== engine.integrity ||
+    !existsSync(join(root, 'node_modules', engine.name, 'package.json'))) throw Error('Office engine differs from the upstream lockfile')
 const native = '@deepseek-ai/node-addon-system-linux-' + process.arch
 if (!installed.has(native)) throw Error('Missing local Linux platform package')
 const platform = join(root, 'node_modules', native)

@@ -23,6 +23,7 @@ import uuid
 
 UPSTREAM = "https://github.com/deepseek-ai/deepseek-harness.git"
 MAILBOX = "dsh-source-updater"
+PORTABLE_HOST_VERSION = "0.2.1"
 NOFOLLOW = os.O_NOFOLLOW
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -441,6 +442,9 @@ class Worker:
                                       (now.date().isoformat(),)).fetchone()
             self.retry_at = pending[0] if pending else None
             self.db.commit()
+            if self.driver.name == "portable_deploy.py" and (self.driver.parent.parent / "host-version").is_file():
+                # The installer holds operation.lock until this new process has opened the existing database.
+                (self.driver.parent.parent / "worker-ready").touch(mode=0o600)
             return self
         except BaseException:
             self.__exit__(None, None, None)
@@ -477,6 +481,7 @@ class Worker:
             if self.driver.name == "portable_deploy.py":
                 storage = json.loads((self.state / "binding.json").read_bytes())["storage"]
                 beat["storage"] = {kind: storage[kind]["type"] for kind in ("data", "workspace")}
+                beat["hostVersion"] = PORTABLE_HOST_VERSION
             self.mail.write("worker.json", beat)
 
     def start_heartbeat(self):
@@ -642,7 +647,7 @@ class Worker:
                 log.write((str(recovery_error) + "\n").encode("utf-8", errors="replace"))
                 self.phase(job, day, "blocked", "部署中断，宿主恢复尚未通过，升级服务将等待恢复。")
                 raise RuntimeError("host recovery pending; see private task log") from None
-        self.phase(job, day, "failed", stage + "失败，详情见宿主机的私有任务日志。")
+        self.phase(job, day, "failed", f"{stage}失败，详情见宿主机任务日志 {Path(log.name).name}。")
 
     def tick(self):
         try:

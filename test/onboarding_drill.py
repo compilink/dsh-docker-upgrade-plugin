@@ -60,14 +60,14 @@ def port():
 def compose_fixture_files(folder, project, base, data_volume):
     build = folder / "build"
     build.mkdir()
-    for name in ("index.js", "portable-control.js", "ssh-idle.js"):
+    for name in ("index.js", "portable-control.js", "portable-inventory.js", "ssh-idle.js"):
         shutil.copy(REPO / name, build / name)
     (build / "package.json").write_text('{"type":"module"}')
     (build / "manifest").write_text('{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.5"}')
     (build / "server.mjs").write_text(FIXTURE_SERVER)
     (build / "Dockerfile").write_text("FROM " + base + """
 WORKDIR /test-fixture
-COPY index.js portable-control.js ssh-idle.js package.json server.mjs ./
+COPY index.js portable-control.js portable-inventory.js ssh-idle.js package.json server.mjs ./
 COPY manifest /app/node_modules/@deepseek-ai/dsh/package.json
 RUN mkdir -p /app/data/dsh-source-updater /app/apps /workspace && chown -R node:node /app/data /workspace && ln -s /app/node_modules/@deepseek-ai/dsh /app/apps/cli
 USER node

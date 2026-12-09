@@ -9,10 +9,12 @@
 3. 核对确认窗口中的 Compose 服务、Web 地址和每日升级时间。只有一个符合条件的实例时，确认一次即可安装。多个实例会列出供选择。Compose 文件移动后可用系统文件夹选择器指定新位置，安装器会与正在运行的容器重新核对。
 4. 回到设置面板，看到 **宿主升级服务已连接** 后即可点 **检查更新**。同一实例重复安装会保留现有服务和定时计划。用户登录 Mac、Docker Desktop 正在运行时，定时任务在后台执行。
 
-Web 管理器支持安装包地址时也可以使用固定发行包。插件、Mac 安装器和 SHA-256 校验文件随同一版本发布。[v0.2.0 Release](https://github.com/compilink/dsh-docker-upgrade-plugin/releases/tag/v0.2.0)
+**已安装 v0.2.0 的 Mac**：先在插件市场更新 Web 插件，应用插件更新后打开设置，点 **更新 Mac 宿主程序至 v0.2.1**。在运行 Docker Desktop 的 Mac 上解压并打开安装器，选中原服务并点 **更新**。原有升级时间、任务记录和 Compose 绑定会保留。如果面板显示由原部署的专用宿主管理，请从该部署的开发目录更新专用宿主。
+
+Web 管理器支持安装包地址时也可以使用固定发行包。插件、Mac 安装器和 SHA-256 校验文件随同一版本发布。[v0.2.1 Release](https://github.com/compilink/dsh-docker-upgrade-plugin/releases/tag/v0.2.1)
 
 ```sh
-dsh plugin --profile web add --ignore-scripts https://github.com/compilink/dsh-docker-upgrade-plugin/releases/download/v0.2.0/dsh-bundle-docker-upgrade.tgz
+dsh plugin --profile web add --ignore-scripts https://github.com/compilink/dsh-docker-upgrade-plugin/releases/download/v0.2.1/dsh-bundle-docker-upgrade.tgz
 ```
 
 ## 自动识别的部署

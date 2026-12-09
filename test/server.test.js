@@ -52,6 +52,17 @@ test('indicates host availability and schedule without provisioning a queue', t 
   assert.equal(body.workerState, 'online')
   assert.equal(body.scheduleTime, '04:00')
   assert.equal(body.nextCheckAt, '2030-07-11T20:00:00.000Z')
+  assert.equal(body.hostVersion, null)
+  const storage = { data: 'bind', workspace: 'volume' }
+  for (const [worker, expected] of [
+    [{ storage }, null],
+    [{ storage, hostVersion: '0.2.1' }, '0.2.1'],
+    [{ storage, hostVersion: 'broken' }, null],
+    [{ hostVersion: '0.2.1' }, null],
+  ]) {
+    f.save('worker.json', { updatedAt: new Date().toISOString(), ...worker })
+    assert.equal(f.request().body.hostVersion, expected)
+  }
   f.save('worker.json', { updatedAt: new Date(Date.now() - 125000).toISOString() })
   assert.equal(f.request().body.workerOnline, false)
   assert.equal(f.request().body.workerState, 'stale')

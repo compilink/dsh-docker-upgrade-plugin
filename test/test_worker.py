@@ -152,6 +152,8 @@ class HostTests(unittest.TestCase):
             self.assertNotIn("deploy", self.calls())
             self.assertEqual(self.status()["phase"], "failed")
             self.assertNotIn("private repository", json.dumps(self.status()))
+            self.assertIn(task_id + ".log", self.status()["message"])
+            self.assertNotIn(str(self.state), self.status()["message"])
             self.assertIn("private repository", (self.state / (task_id + ".log")).read_text())
             self.time = self.time.replace(hour=5)
             (self.deployment / "fail").write_text("deploy 78")

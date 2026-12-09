@@ -530,7 +530,18 @@ def onboard():
     binding = select_deployment()
     existing = install.existing_target(binding)
     if existing:
-        note(f"此部署已经安装宿主升级服务，每日计划为 {existing}。原有服务和计划已保留，请返回 DSH 设置面板查看状态。")
+        if existing.version is None:
+            note(f"此部署由原专用宿主服务管理，每日计划为 {existing.plan}。请通过原部署更新该宿主服务。")
+            return
+        if not existing.needs_update():
+            note(f"宿主服务已安装 v{existing.version}，每日计划为 {existing.plan}。")
+            return
+        message = (f"更新 {name_for(binding)} 的 Mac 宿主服务到 v{install.PORTABLE_HOST_VERSION}？\n"
+                   f"保留当前部署、任务记录及每日 {existing.plan} 的检查计划。")
+        native(['display dialog (item 1 of argv) with title "更新 DSH 宿主服务" '
+                'buttons {"取消", "更新"} default button "更新" cancel button "取消"'], message)
+        plan = install.update_portable(binding, existing)
+        note(f"宿主服务已更新至 v{install.PORTABLE_HOST_VERSION}，每日计划为 {plan}。")
         return
     preflight(binding)
     storage = binding.get("storage", {})
@@ -649,7 +660,7 @@ def main():
     except Cancelled:
         return 0
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
-        message = str(exc) if isinstance(exc, SetupError) else "无法完成这台 Mac 的部署或检查，原部署已保留。请检查宿主程序和当前用户权限。"
+        message = str(exc) if isinstance(exc, (SetupError, install.RefreshError)) else "无法完成这台 Mac 的部署或检查，请检查宿主服务状态和当前用户权限。"
         print(message, file=sys.stderr)
         if not args.detect_only:
             try:

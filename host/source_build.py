@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
 
 import onboard
 from portable_control import docker_cli
@@ -112,6 +113,18 @@ def base(binding, state):
     return facts, original, known
 
 
+def write_office_probe(path):
+    """Use a deterministic, synthetic DOCX to exercise the installed converter without user data."""
+    parts = {
+        "[Content_Types].xml": '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        "_rels/.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        "word/document.xml": '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>DSH document preview</w:t></w:r></w:p><w:sectPr/></w:body></w:document>',
+    }
+    with zipfile.ZipFile(path, "x") as archive:
+        for name, content in parts.items():
+            archive.writestr(zipfile.ZipInfo(name), content)
+
+
 def build(binding, state, sha, checkout):
     receipt = paths(state, sha)
     checkout = Path(checkout).resolve(strict=True)
@@ -134,8 +147,9 @@ def build(binding, state, sha, checkout):
         raise BuildError("构建期间本机基础镜像发生变化。")
     with tempfile.TemporaryDirectory(dir=state, prefix="context-") as tmp:
         context = Path(tmp)
-        for name in ("Dockerfile", "pack.sh", "product.mjs", "apply-layer.mjs"):
+        for name in ("Dockerfile", "pack.sh", "product.mjs", "apply-layer.mjs", "office-engine.mjs", "office-smoke.mjs"):
             shutil.copyfile(HELPERS / name, context / name)
+        write_office_probe(context / "office-probe.docx")
         subprocess.run([*git, "archive", "--format=tar", "--output=" + str(context / "source.tar"), sha],
                        env=env, check=True, timeout=240)
         docker_env = {key: value for key, value in os.environ.items()

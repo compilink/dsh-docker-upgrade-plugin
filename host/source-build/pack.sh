@@ -5,7 +5,7 @@ manager=$(node -p 'require("./package.json").packageManager')
 npm install --global --no-fund --no-audit --registry=https://registry.npmjs.org/ "pnpm@${BASH_REMATCH[1]}"
 export PNPM_CONFIG_STORE_DIR=/pnpm-store
 pnpm install --frozen-lockfile --child-concurrency=2
-NODE_OPTIONS=--max-old-space-size=4096 pnpm run build:artifacts --profile official --serial
+NODE_OPTIONS=--max-old-space-size=4096 pnpm run build --scope artifacts --profile official --serial
 pnpm run release:pack --family dsh --out /packs/dsh --concurrency 6
 pnpm run release:pack --family vendor --out /packs/vendor --concurrency 6
 mkdir -p /packs/native
